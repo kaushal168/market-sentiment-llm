@@ -1,0 +1,12 @@
+.git/
+.github/
+.venv/
+.adk/
+__pycache__/
+*.pyc
+.env
+assets/
+evals/
+tests/
+requirements-dev.txt
+README.md

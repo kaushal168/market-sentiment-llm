@@ -1,37 +1,126 @@
-# 📈 Financial Stock Analyst AI Microservice
+# Financial Stock Analyst AI Microservice
 
-A serverless, AI-driven financial news classification agent built with the Google Agent Development Kit (ADK) and Gemini 2.5 Flash. 
+A production-grade, eval-driven financial news classification microservice built with the **Google Agent Development Kit (ADK)**, **Gemini 3.x Flash** models, strict **Pydantic** structured outputs, and automated CI regression gating for Google Cloud Run.
 
-This project was developed to demonstrate a production-ready, deterministic AI microservice deployed on Google Cloud Run.
+## Architecture & Model Migration
 
-## 🧠 Architecture & Core Capabilities
+This service performs entity/ticker extraction, exchange disambiguation (`NSE`, `BSE`, `NASDAQ`, `NYSE`, `GLOBAL`), and market sentiment classification (`bullish`, `bearish`, `neutral`) in a single structured ADK inference call.
 
-This agent operates as a strict **Unified Financial Analyst Microservice**. It performs a dual-step cognitive task within a single API call:
-
-1. **Contextual Extraction:** Reads raw financial news and extracts the target Company Name, Market Sector, and Stock Ticker. It uses geographic and regulatory context clues (e.g., RBI, SEC, INR, USD) to accurately resolve "Ticker Collisions" and identify the correct trading exchange (NSE, BSE, NASDAQ, NYSE).
-2. **Sentiment Analysis:** Evaluates the text to categorize market sentiment (`Bullish`, `Bearish`, or `Neutral`) and provides a strict one-sentence rationale.
+### Model Migration (`gemini-2.5-flash` -> `gemini-3.5-flash-lite` / `gemini-3.8-flash`)
+- **Configurable model selection:** Hardcoded `gemini-2.5-flash` has been replaced by the `GEMINI_MODEL` environment variable, defaulting to `gemini-3.5-flash-lite` for high-volume, low-latency classification.
+- **A/B quality/cost switching:** Set `GEMINI_MODEL=gemini-3.8-flash` (or pass `--model gemini-3.8-flash` to `evals/run_eval.py`) to benchmark higher-reasoning Flash capacity against the baseline.
+- **Gemini 3.x compatibility:** All deprecated sampling parameters (`temperature`, `top_p`, `top_k`, `frequency_penalty`, `presence_penalty`) have been removed.
+- **Resilience & strict contract:**
+  - `schemas.py` enforces `FinancialAnalysisResponse` (`sentiment` in `{"bullish", "bearish", "neutral"}`, `confidence` float in `[0.0, 1.0]`, concise `rationale`, `entities`, `tickers`, `exchange`, `sector`).
+  - `retry_policy.py` and `google.genai.types.HttpRetryOptions` on the ADK `Gemini` adapter handle transient `429 RESOURCE_EXHAUSTED` and `5xx` errors with capped exponential backoff and jitter.
 
 **Tech Stack:**
-* **Framework:** Google Agent Development Kit (ADK)
-* **Model:** Gemini 2.5 Flash (via Vertex AI)
-* **Data Enforcement:** Pydantic (Strict JSON Schema)
-* **Hosting:** Google Cloud Run (Serverless Container)
+- **Framework:** Google Agent Development Kit (`google-adk>=2.16.1`, Python 3.11+)
+- **SDK:** Google GenAI (`google-genai>=3.8.0`)
+- **Models:** `gemini-3.5-flash-lite` (default) / `gemini-3.8-flash`
+- **Validation:** Pydantic v2 (`pydantic>=2.10.0`)
+- **Hosting:** Google Cloud Run (Serverless Container via `adk deploy cloud_run`)
 
-## 📁 Repository Structure
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Client / UI
+    participant CR as Google Cloud Run
+    participant ADK as Google ADK Runner + Agent
+    participant LLM as Gemini 3.5 Flash-Lite (GEMINI_MODEL)
 
-```text
-sentiment-agent/
-├── agent.py            # Core AI logic, prompt instructions, and Pydantic schema
-├── requirements.txt    # Python dependencies (google-adk, pydantic)
-├── .env                # GCP routing configurations
-└── __init__.py         # Module marker
+    C->>CR: HTTP POST (Raw Financial News)
+    CR->>ADK: Invoke financial_analyst_agent
+    ADK->>LLM: Prompt + Output Schema (HttpRetryOptions 429/5xx)
+    LLM-->>ADK: Structured JSON Payload
+    ADK->>ADK: Validate FinancialAnalysisResponse (Pydantic v2)
+    ADK-->>CR: Validated JSON + Usage Metadata
+    CR-->>C: 200 OK
 ```
 
-## 🚀 Deployment to Google Cloud Run
+## Repository Structure
 
-This agent is packaged and deployed as a serverless container to Google Cloud Run. 
+```text
+financial-analyst-agent/
+├── __init__.py                        # ADK package entrypoint (exposes agent.root_agent)
+├── agent.py                           # ADK Agent, Gemini retry config, Runner classify_news()
+├── schemas.py                         # Strict Pydantic v2 FinancialAnalysisResponse
+├── retry_policy.py                    # Exponential backoff retry utilities (429 / 5xx)
+├── requirements.txt                   # Cloud Run runtime dependencies
+├── requirements-dev.txt               # Local & CI test dependencies (pytest)
+├── .dockerignore                      # Excludes evals, tests, CI, and local artifacts
+├── .env.example                       # Vertex AI, Gemini API, and GEMINI_MODEL config template
+├── evals/
+│   ├── golden_financial_news.jsonl    # 60 balanced samples (20 bullish, 20 bearish, 20 neutral)
+│   ├── pricing.json                   # Per-1M token pricing for cost/1k estimation
+│   ├── thresholds.json                # CI regression gate thresholds
+│   ├── metrics.py                     # Precision/Recall/F1, confusion matrix, latency, cost
+│   └── run_eval.py                    # ADK evaluation runner (--model, --limit, --dry-run)
+├── tests/                             # Unit tests (schemas, retries, metrics, mocked ADK pipeline)
+└── .github/workflows/eval-gate.yml    # PR/push pytest + live eval regression gate
+```
 
-To deploy this agent with an interactive web interface for easy testing, the following ADK CLI command is used:
+## Local Setup & Testing
+
+> **Note:** `google-adk>=2.16.1` requires **Python 3.11+**.
+
+```bash
+# Install runtime + test dependencies
+pip install -r requirements-dev.txt
+
+# Run unit tests (schema validation, backoff retries, eval metrics, mocked ADK pipeline)
+pytest -v
+
+# Start local ADK web UI (from parent directory or via ADK CLI)
+adk web
+```
+
+## Golden Evaluation Suite (`evals/`)
+
+`evals/golden_financial_news.jsonl` contains **60 balanced financial news snippets** (20 `bullish`, 20 `bearish`, 20 `neutral`) across US and Indian markets, including hard edge cases:
+- Beat-and-lower guidance (`beat_and_lower_guidance`)
+- Priced-in macro announcements (`priced_in_macro`)
+- M&A acquirer vs. target dynamics (`ma_acquirer_vs_target`)
+- Hedged analyst commentary (`hedged_analyst_commentary`)
+
+### Running Evaluations Locally
+
+```bash
+# 1. Dry-run verification (no external API calls)
+python evals/run_eval.py --dry-run
+
+# 2. Live ADK evaluation & baseline creation (requires GEMINI_API_KEY and Python 3.11+)
+#    Use --rpm 12 on Gemini API Free Tier (15 RPM cap) to measure true model latency without 429 backoff wait
+export GOOGLE_GENAI_USE_VERTEXAI=0
+export GEMINI_API_KEY="your-api-key"
+python evals/run_eval.py --model gemini-3.5-flash-lite --concurrency 2 --rpm 12 --update-baseline --check-thresholds
+
+# 3. A/B comparison against baseline using gemini-3.8-flash
+python evals/run_eval.py --model gemini-3.8-flash --concurrency 2 --rpm 12 --check-thresholds
+```
+
+Outputs are written to `evals/results/latest_metrics.json` and diffed against `evals/baseline_metrics.json`.
+
+## Evaluation Results
+
+> Baseline metrics populated from a live 60-sample ADK run (`evals/baseline_metrics.json`, `--rpm 12`); re-run `python evals/run_eval.py --model <model>` to refresh or compare A/B models.
+
+| Model | Macro F1 | Weighted F1 | Accuracy | Schema Adherence | Latency p50 (ms) | Latency p95 (ms) | Est. Cost / 1k (USD) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `gemini-3.5-flash-lite` | 1.0000 | 1.0000 | 1.0000 | 1.0000 | 787.00 | 1047.48 | $0.365523 |
+| `gemini-3.8-flash` | [Run evals/run_eval.py to populate] | [Run evals/run_eval.py to populate] | [Run evals/run_eval.py to populate] | [Run evals/run_eval.py to populate] | [Run evals/run_eval.py to populate] | [Run evals/run_eval.py to populate] | [Run evals/run_eval.py to populate] |
+
+## CI Regression Gate (`.github/workflows/eval-gate.yml`)
+
+- **`unit-tests` (every PR and push to `main`):** Installs `requirements-dev.txt` on Python 3.11, executes `pytest -v`, and verifies `python evals/run_eval.py --dry-run --limit 12`.
+- **`eval-regression-gate` (same-repo PRs and `workflow_dispatch` when `secrets.GEMINI_API_KEY` is configured):** Runs `evals/run_eval.py --check-thresholds`, writes a Markdown comparison table to `$GITHUB_STEP_SUMMARY`, uploads `evals/results/latest_metrics.json`, and fails the build if:
+  - **Macro F1** falls below `0.80` or drops by more than `0.02` vs. `evals/baseline_metrics.json`
+  - **Schema adherence rate** is `< 1.0`
+  - **p95 latency** exceeds `max_p95_latency_ms` in `evals/thresholds.json` (`5000.0` ms)
+
+## Deployment to Google Cloud Run
+
+Root-level `__init__.py`, `agent.py`, and `requirements.txt` preserve full compatibility with `adk deploy cloud_run`, while `.dockerignore` keeps `evals/`, `tests/`, and `.github/` out of the container image:
 
 ```bash
 adk deploy cloud_run \
@@ -41,81 +130,21 @@ adk deploy cloud_run \
   --with_ui \
   . \
   -- \
+  --set-env-vars=GEMINI_MODEL=gemini-3.5-flash-lite \
   --service-account=SERVICE_ACCOUNT \
   --allow-unauthenticated
 ```
 
-## ⚙️ System Architecture & Logic Flow
-The following sequence diagram illustrates how the ADK handles a request, performs dual-task inference via Gemini 2.5 Flash, and enforces the Pydantic JSON contract before returning the payload.
-```mermaid
-sequenceDiagram
-    autonumber
-    participant C as Client (UI / Trading Bot)
-    participant CR as Google Cloud Run
-    participant ADK as Agent Development Kit
-    participant LLM as Gemini 2.5 Flash
-    
-    C->>CR: HTTP POST (Raw Financial News)
-    CR->>ADK: Route to financial_analyst_agent
-    
-    rect rgb(240, 248, 255)
-    Note over ADK,LLM: Cognitive Processing Pipeline
-    ADK->>LLM: Inject Prompt + Pydantic Schema
-    LLM-->>LLM: Task 1: Extract Ticker & Exchange
-    LLM-->>LLM: Task 2: Evaluate Sentiment
-    LLM-->>ADK: Raw Output Generation
-    end
-    
-    ADK-->>ADK: Validate against Pydantic Strict JSON Schema
-    ADK-->>CR: Formatted JSON Payload
-    CR-->>C: 200 OK (FinancialAnalysisResponse)
-```
+## Example Output
 
-## 🧪 Testing the Endpoint
-
-### Option 1: Web Interface
-Because this agent was deployed using the `--with_ui` flag, you can interact with it directly via the browser.
-1. Navigate to the provided Cloud Run URL.
-2. Select `financial_analyst_agent` from the dropdown.
-3. Paste a financial news snippet (examples below) into the chat.
-4. The agent will return a strictly formatted JSON object.
-
-### Option 2: Local Development (CLI)
-To run this agent locally:
-```bash
-# Install dependencies
-uv pip install -r requirements.txt
-
-# Start the local ADK server
-adk web
-```
-
-## 📊 Example Test Cases
-
-**Test Case 1: Indian Market (Neutral)**
-> *"Reliance Industries Limited has informed SEBI and the stock exchanges that a meeting of the Board of Directors is scheduled for next Thursday. The board will meet primarily to review the standalone financial results for the quarter and to discuss a potential demerger of its retail arm"*
-
-**Test Case 2: US Market (Bullish)**
-> *"Nvidia ($NVDA) surged 5% in after-hours trading following a massive beat on Q4 revenue. In a filing with the SEC, the company noted that demand for AI chips remains at an all-time high."*
-
-**Test Case 3: Indian Market (Bullish)**
-> *"The GST Council's decision to maintain the current tax slabs on tobacco products led to a relief rally for ITC. Analysts believe the tax stability will allow the company to maintain its industry-leading margins through the next two quarters."*
-
-**Example JSON Output (Test Case 1):**
 ```json
 {
-  "company_name": "Reliance Industries Limited",
-  "ticker_symbol": "RELIANCE",
+  "sentiment": "neutral",
+  "confidence": 0.93,
+  "rationale": "The announcement only schedules a board meeting to review quarterly results and discuss a potential demerger without disclosing financial terms.",
+  "entities": ["Reliance Industries Limited", "SEBI"],
+  "tickers": ["RELIANCE"],
   "exchange": "NSE",
-  "sector": "Conglomerate",
-  "sentiment": "Neutral",
-  "confidence": "High",
-  "rationale": "The news merely announces a board meeting to review financial results and discuss a potential demerger, without providing any details on the outcome or impact."
+  "sector": "Conglomerate"
 }
 ```
-
-## 📸 Project Showcase
-To prevent unauthorized quota usage, the live endpoint is not publicly linked. Below is visual proof of the deployed architecture and successful inference.</br>
-*The agent successfully resolved an Indian market "Ticker Collision" via the ADK UI.*
-![Demo Screenshot 1](assets/ui-demo1.png)
-![Demo Screenshot 2](assets/ui-demo2.png)

@@ -1,0 +1,77 @@
+{
+  "timestamp_utc": "2026-12-19T06:23:58.274519+00:00",
+  "model": "gemini-3.5-flash-lite",
+  "dataset": "evals/golden_financial_news.jsonl",
+  "num_samples": 60,
+  "dry_run": false,
+  "schema_valid_count": 60,
+  "schema_adherence_rate": 1.0,
+  "classification": {
+    "accuracy": 1.0,
+    "macro_precision": 1.0,
+    "macro_recall": 1.0,
+    "macro_f1": 1.0,
+    "weighted_precision": 1.0,
+    "weighted_recall": 1.0,
+    "weighted_f1": 1.0,
+    "per_class": {
+      "bullish": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 20
+      },
+      "bearish": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 20
+      },
+      "neutral": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 20
+      }
+    },
+    "confusion_matrix": {
+      "labels": [
+        "bullish",
+        "bearish",
+        "neutral"
+      ],
+      "matrix": [
+        [
+          20,
+          0,
+          0
+        ],
+        [
+          0,
+          20,
+          0
+        ],
+        [
+          0,
+          0,
+          20
+        ]
+      ],
+      "unmatched_predictions": 0
+    }
+  },
+  "latency": {
+    "mean_ms": 861.13,
+    "p50_ms": 787.0,
+    "p95_ms": 1047.48
+  },
+  "cost": {
+    "input_tokens": 22188,
+    "output_tokens": 6110,
+    "total_tokens": 28298,
+    "total_cost_usd": 0.021931,
+    "cost_per_1k_usd": 0.365523,
+    "pricing_known": true
+  },
+  "errors": []
+}

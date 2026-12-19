@@ -1,0 +1,93 @@
+name: Eval Gate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Gemini model to evaluate"
+        required: false
+        default: "gemini-3.5-flash-lite"
+
+jobs:
+  unit-tests:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Run pytest
+        run: pytest -v
+
+      - name: Verify dry-run evaluation harness
+        run: python evals/run_eval.py --dry-run --limit 12
+
+  eval-regression-gate:
+    name: Golden Eval Regression Gate
+    needs: unit-tests
+    runs-on: ubuntu-latest
+    if: >-
+      ${{
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+      }}
+
+    env:
+      HAS_GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY != '' }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GOOGLE_GENAI_USE_VERTEXAI: "0"
+      GEMINI_MODEL: ${{ inputs.model || 'gemini-3.5-flash-lite' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        if: env.HAS_GEMINI_API_KEY == 'true'
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        if: env.HAS_GEMINI_API_KEY == 'true'
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        if: env.HAS_GEMINI_API_KEY == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Run ADK golden evaluation & check thresholds
+        if: env.HAS_GEMINI_API_KEY == 'true'
+        run: |
+          python evals/run_eval.py \
+            --model "$GEMINI_MODEL" \
+            --concurrency 2 \
+            --rpm 12 \
+            --check-thresholds
+
+      - name: Upload evaluation artifacts
+        if: always() && env.HAS_GEMINI_API_KEY == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results
+          path: evals/results/latest_metrics.json
+
+      - name: Skip notice when GEMINI_API_KEY is not configured
+        if: env.HAS_GEMINI_API_KEY != 'true'
+        run: echo "GEMINI_API_KEY secret is not configured; skipping live eval regression gate." >> "$GITHUB_STEP_SUMMARY"
