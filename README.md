@@ -1,8 +1,9 @@
 # Financial Stock Analyst AI Microservice
 
 [![Eval Gate](https://github.com/kaushal168/market-sentiment-llm/actions/workflows/eval-gate.yml/badge.svg)](https://github.com/kaushal168/market-sentiment-llm/actions/workflows/eval-gate.yml)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Render-46E3B7?logo=render&logoColor=white)](https://market-sentiment-llm.onrender.com)
 
-A production-grade, eval-driven financial news classification microservice built with the **Google Agent Development Kit (ADK)**, **Gemini 3.x Flash** models, strict **Pydantic** structured outputs, automated CI regression gating, and a portable FastAPI + Docker runtime (deployable to **Render**, **Hugging Face Spaces**, **Koyeb**, or **Google Cloud Run**).
+A production-grade, eval-driven financial news classification microservice built with the **Google Agent Development Kit (ADK)**, **Gemini 3.x Flash** models, strict **Pydantic** structured outputs, automated CI regression gating, and a portable FastAPI + Docker runtime deployed live at **[market-sentiment-llm.onrender.com](https://market-sentiment-llm.onrender.com)**.
 
 ## Architecture & Model Migration
 
@@ -126,12 +127,21 @@ Outputs are written to `evals/results/latest_metrics.json` and diffed against `e
 
 ## Deployment Options
 
-### Option 1: Render (Free Docker Hosting, No Credit Card Required)
-`server.py` + `Dockerfile` + `render.yaml` expose a standalone FastAPI HTTP API (`POST /analyze`, `GET /health`) and interactive web UI (`GET /`) powered by `agent.classify_news(...)` and the free Gemini Developer API (`GOOGLE_GENAI_USE_VERTEXAI=0` + `GEMINI_API_KEY`).
+### Option 1: Render (Live Production Deployment, Free Tier)
+`server.py` + `Dockerfile` + `render.yaml` expose a standalone FastAPI HTTP API (`POST /analyze`, `GET /health`) and interactive web UI (`GET /`) powered by `agent.classify_news(...)` and the Gemini Developer API (`GOOGLE_GENAI_USE_VERTEXAI=0` + `GEMINI_API_KEY`).
 
-1. **Blueprint Deploy (Recommended):** In the [Render Dashboard](https://dashboard.render.com/), click **New → Blueprint**, connect `kaushal168/market-sentiment-llm`, and when prompted for `GEMINI_API_KEY`, paste your Google AI Studio API key (`render.yaml` automatically configures `plan: free`, `runtime: docker`, `healthCheckPath: /health`, and `GEMINI_MODEL=gemini-3.5-flash-lite`).
-2. **Manual Web Service:** Alternatively click **New → Web Service**, select **Docker**, set **Instance Type** to **Free**, **Health Check Path** to `/health`, and add `GEMINI_API_KEY` + `GOOGLE_GENAI_USE_VERTEXAI=0`.
-3. *(Also compatible with Hugging Face Spaces Docker SDK on port `7860` and Koyeb.)*
+- **Live Web UI:** [https://market-sentiment-llm.onrender.com](https://market-sentiment-llm.onrender.com) *(free tier sleeps after 15m idle; allow ~30–60s on cold wake)*
+- **Health Probe:** `curl https://market-sentiment-llm.onrender.com/health`
+- **Live Inference:**
+  ```bash
+  curl -X POST https://market-sentiment-llm.onrender.com/analyze \
+    -H "Content-Type: application/json" \
+    -d '{"text":"Reliance Industries posted record quarterly Jio ARPU growth and retail EBITDA expansion on NSE."}'
+  ```
+
+To fork/redeploy via Blueprint:
+1. In the [Render Dashboard](https://dashboard.render.com/), click **New → Blueprint**, connect `kaushal168/market-sentiment-llm`, and paste your `GEMINI_API_KEY` when prompted (`render.yaml` configures `plan: free`, `runtime: docker`, `healthCheckPath: /health`, and `GEMINI_MODEL=gemini-3.5-flash-lite`).
+2. *(Also compatible with Hugging Face Spaces Docker SDK on port `7860` and Koyeb.)*
 
 Run the portable server locally:
 ```bash
