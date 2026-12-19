@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: market-sentiment-llm
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: GOOGLE_GENAI_USE_VERTEXAI
+        value: "0"
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: GEMINI_API_KEY
+        sync: false

@@ -1,6 +1,8 @@
 # Financial Stock Analyst AI Microservice
 
-A production-grade, eval-driven financial news classification microservice built with the **Google Agent Development Kit (ADK)**, **Gemini 3.x Flash** models, strict **Pydantic** structured outputs, and automated CI regression gating for Google Cloud Run.
+[![Eval Gate](https://github.com/kaushal168/market-sentiment-llm/actions/workflows/eval-gate.yml/badge.svg)](https://github.com/kaushal168/market-sentiment-llm/actions/workflows/eval-gate.yml)
+
+A production-grade, eval-driven financial news classification microservice built with the **Google Agent Development Kit (ADK)**, **Gemini 3.x Flash** models, strict **Pydantic** structured outputs, automated CI regression gating, and a portable FastAPI + Docker runtime (deployable to **Render**, **Hugging Face Spaces**, **Koyeb**, or **Google Cloud Run**).
 
 ## Architecture & Model Migration
 
@@ -19,23 +21,24 @@ This service performs entity/ticker extraction, exchange disambiguation (`NSE`, 
 - **SDK:** Google GenAI (`google-genai>=3.8.0`)
 - **Models:** `gemini-3.5-flash-lite` (default) / `gemini-3.8-flash`
 - **Validation:** Pydantic v2 (`pydantic>=2.10.0`)
-- **Hosting:** Google Cloud Run (Serverless Container via `adk deploy cloud_run`)
+- **API & UI:** FastAPI + Uvicorn (`server.py`) & ADK CLI (`adk web`)
+- **Hosting:** Render / Docker (`render.yaml`, `Dockerfile`) or Google Cloud Run (`adk deploy cloud_run`)
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant C as Client / UI
-    participant CR as Google Cloud Run
+    participant API as FastAPI / ADK Server
     participant ADK as Google ADK Runner + Agent
     participant LLM as Gemini 3.5 Flash-Lite (GEMINI_MODEL)
 
-    C->>CR: HTTP POST (Raw Financial News)
-    CR->>ADK: Invoke financial_analyst_agent
+    C->>API: POST /analyze (Raw Financial News)
+    API->>ADK: Invoke classify_news() / financial_analyst_agent
     ADK->>LLM: Prompt + Output Schema (HttpRetryOptions 429/5xx)
     LLM-->>ADK: Structured JSON Payload
     ADK->>ADK: Validate FinancialAnalysisResponse (Pydantic v2)
-    ADK-->>CR: Validated JSON + Usage Metadata
-    CR-->>C: 200 OK
+    ADK-->>API: Validated JSON + Token/Latency Telemetry
+    API-->>C: 200 OK
 ```
 
 ## Repository Structure
@@ -46,7 +49,10 @@ financial-analyst-agent/
 ├── agent.py                           # ADK Agent, Gemini retry config, Runner classify_news()
 ├── schemas.py                         # Strict Pydantic v2 FinancialAnalysisResponse
 ├── retry_policy.py                    # Exponential backoff retry utilities (429 / 5xx)
-├── requirements.txt                   # Cloud Run runtime dependencies
+├── server.py                          # Portable FastAPI HTTP API + interactive web UI
+├── Dockerfile                         # Container image for Render / HF Spaces / Koyeb
+├── render.yaml                        # Render Blueprint (free Docker web service + /health)
+├── requirements.txt                   # Runtime dependencies
 ├── requirements-dev.txt               # Local & CI test dependencies (pytest)
 ├── .dockerignore                      # Excludes evals, tests, CI, and local artifacts
 ├── .env.example                       # Vertex AI, Gemini API, and GEMINI_MODEL config template
@@ -118,9 +124,24 @@ Outputs are written to `evals/results/latest_metrics.json` and diffed against `e
   - **Schema adherence rate** is `< 1.0`
   - **p95 latency** exceeds `max_p95_latency_ms` in `evals/thresholds.json` (`5000.0` ms)
 
-## Deployment to Google Cloud Run
+## Deployment Options
 
-Root-level `__init__.py`, `agent.py`, and `requirements.txt` preserve full compatibility with `adk deploy cloud_run`, while `.dockerignore` keeps `evals/`, `tests/`, and `.github/` out of the container image:
+### Option 1: Render (Free Docker Hosting, No Credit Card Required)
+`server.py` + `Dockerfile` + `render.yaml` expose a standalone FastAPI HTTP API (`POST /analyze`, `GET /health`) and interactive web UI (`GET /`) powered by `agent.classify_news(...)` and the free Gemini Developer API (`GOOGLE_GENAI_USE_VERTEXAI=0` + `GEMINI_API_KEY`).
+
+1. **Blueprint Deploy (Recommended):** In the [Render Dashboard](https://dashboard.render.com/), click **New → Blueprint**, connect `kaushal168/market-sentiment-llm`, and when prompted for `GEMINI_API_KEY`, paste your Google AI Studio API key (`render.yaml` automatically configures `plan: free`, `runtime: docker`, `healthCheckPath: /health`, and `GEMINI_MODEL=gemini-3.5-flash-lite`).
+2. **Manual Web Service:** Alternatively click **New → Web Service**, select **Docker**, set **Instance Type** to **Free**, **Health Check Path** to `/health`, and add `GEMINI_API_KEY` + `GOOGLE_GENAI_USE_VERTEXAI=0`.
+3. *(Also compatible with Hugging Face Spaces Docker SDK on port `7860` and Koyeb.)*
+
+Run the portable server locally:
+```bash
+export GOOGLE_GENAI_USE_VERTEXAI=0
+uvicorn server:app --host 127.0.0.1 --port 7860
+```
+
+### Option 2: Google Cloud Run (Vertex AI)
+
+Root-level `__init__.py`, `agent.py`, and `requirements.txt` preserve full compatibility with `adk deploy cloud_run` (which generates its own ADK container and ignores the root `Dockerfile`), while `.dockerignore` keeps `evals/`, `tests/`, and `.github/` out of the container image:
 
 ```bash
 adk deploy cloud_run \
